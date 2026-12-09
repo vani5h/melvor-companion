@@ -43,6 +43,8 @@ The game kept running at its normal rate and kept saving every ten seconds. Show
 
 Right-click the switch and choose **GP ranking...**. Melvor Companion reads your latest save and your installed game, then ranks the methods **you can actually do right now** by estimated net GP per hour: crafting and selling, or gathering materials.
 
+![The Gathering tab of the GP ranking](docs/images/gp-ranking.png)
+
 It accounts for what you have unlocked and equipped: skill levels, pets, Astrology nodes, shop upgrades, equipment sets, the Mastery Guild ranks you have reached, bait and the potions or tools you own. Hover a method for its breakdown and the boost you would get from each supported consumable you own.
 
 Here is the same fishing method before and after buying the **+5% rare drops** shop upgrade. The ranking updates from the new save, with no setup:
