@@ -114,7 +114,7 @@ std::vector<unsigned char> decompress(const std::vector<unsigned char>& compress
 
 // Steam Early Access. 32 added a byte to each bank tab.
 constexpr int oldest_save_version = 31;
-constexpr int newest_save_version = 32;
+constexpr int newest_save_version = 33;
 bool known_version(int version) { return version>=oldest_save_version && version<=newest_save_version; }
 
 // strict=false reads unknown versions; caller verifies (parse_progress)
@@ -139,8 +139,246 @@ std::wstring display_name(const std::wstring& id) {
     return colon==std::wstring::npos ? id : id.substr(colon+1);
 }
 
+int modifier_entry_count(Reader& reader) {
+    const int count=reader.int32();
+    if (count<0 || count>10000) throw std::runtime_error("Invalid modifier entry count");
+    return count;
+}
+
+bool read_flag(Reader& reader) {
+    const auto value=reader.take(1).front();
+    if (value>1) throw std::runtime_error("Invalid save flag");
+    return value==1;
+}
+
+std::vector<std::wstring> equipped_items(Reader reader,bool combat,
+                                         std::map<std::wstring,long long>* stock=nullptr,
+                                         std::optional<std::map<std::wstring,CombatEquipment>>* equipment=nullptr) {
+    std::vector<std::wstring> items;
+    std::map<std::wstring,long long> quantities;
+    std::map<std::wstring,CombatEquipment> equipped;
+    for (int count=modifier_entry_count(reader); count>0; --count) {
+        auto name=reader.text();
+        auto slot=reader.region();
+        const int quantity=slot.int32();
+        const bool secondary_slot=combat && read_flag(slot);
+        if (read_flag(slot)) {
+            auto id=slot.text();
+            if (!secondary_slot && quantity!=0) {
+                if (stock && quantity>0) quantities[id]+=quantity;
+                if (equipment && quantity>0) equipped.emplace(std::move(name),CombatEquipment{id,quantity});
+                items.push_back(std::move(id));
+            }
+        }
+    }
+    if (stock) *stock=std::move(quantities);
+    if (equipment) *equipment=std::move(equipped);
+    return items;
+}
+
+std::wstring saved_id(Reader& reader) {
+    auto id=reader.text();
+    const auto colon=id.find(L':');
+    if (colon==std::wstring::npos || colon==0 || colon+1==id.size())
+        throw std::runtime_error("Invalid combat object ID");
+    return id;
+}
+
+std::wstring selected_id(Reader& reader) {
+    return read_flag(reader) ? saved_id(reader) : std::wstring{};
+}
+
+void read_player_loadout(Reader player,CombatLoadout& loadout) {
+    player.region(); // ward; shared HP was read before this function
+    player.region(); // turn timer
+    const int turn=player.int32();
+    read_flag(player); // executing
+    switch (turn) {
+    case 0: break; // idle
+    case 1: // attack
+        saved_id(player);
+        read_flag(player); // hit timer auto-restart
+        player.take(3*4+4*4); // rest of hit timer and four attack counters
+        break;
+    case 2: // stunned
+        saved_id(player);
+        player.int32(); // turns left
+        break;
+    default: throw std::runtime_error("Unknown combat turn layout");
+    }
+    player.int32(); // last damage
+    player.int64(); // current tick
+    for (int remaining=modifier_entry_count(player); remaining>0; --remaining)
+        saved_id(player); // stances that have damaged the player
+    const bool armour_broken=read_flag(player);
+    std::map<std::wstring,std::wstring> stances;
+    for (int remaining=modifier_entry_count(player); remaining>0; --remaining) {
+        auto type=saved_id(player);
+        stances.emplace(std::move(type),saved_id(player));
+    }
+    for (int remaining=modifier_entry_count(player); remaining>0; --remaining) {
+        saved_id(player); // saved loadout ID
+        saved_id(player); // that loadout's stance
+    }
+    if (player.size()) throw std::runtime_error("Unexpected combat player data");
+    loadout.weapon_stances=std::move(stances);
+    loadout.armour_broken=armour_broken;
+}
+
+std::map<std::wstring,SavedPrayer> read_prayer_slots(Reader reader) {
+    std::map<std::wstring,SavedPrayer> prayers;
+    for (int remaining=modifier_entry_count(reader); remaining>0; --remaining) {
+        auto name=saved_id(reader);
+        auto slot=reader.region();
+        selected_id(slot); // selected prayer can differ from the activated prayer
+        if (read_flag(slot)) {
+            const int state=slot.int32();
+            prayers.emplace(std::move(name),SavedPrayer{saved_id(slot),state});
+        }
+        if (slot.size()) throw std::runtime_error("Unexpected prayer slot data");
+    }
+    return prayers;
+}
+
+long long read_prayer_points(Reader wallet) {
+    long long points=0;
+    for (int remaining=modifier_entry_count(wallet); remaining>0; --remaining) {
+        const auto quantity=wallet.int64();
+        if (saved_id(wallet)==L"MelvorBase:PrayerPoints") {
+            if (quantity<0) throw std::runtime_error("Invalid prayer point balance");
+            points=quantity;
+        }
+    }
+    if (wallet.size()) throw std::runtime_error("Unexpected wallet data");
+    return points;
+}
+
+void read_combat_setup(const std::wstring& key,Reader value,CombatLoadout& loadout) {
+    if (key==L"Food") loadout.selected_food=selected_id(value);
+    if (key==L"Loadouts") loadout.id=saved_id(value);
+    if (key==L"Prayer") loadout.prayers=read_prayer_slots(value);
+    if (key==L"MagicSpells") {
+        auto spell=selected_id(value);
+        selected_id(value); // selected imbuement
+        selected_id(value); // spellbook
+        auto imbuement=selected_id(value);
+        loadout.selected_spell=std::move(spell);
+        loadout.active_imbuement=std::move(imbuement);
+    }
+}
+
+double combat_counter(Reader& reader) {
+    const auto count=reader.float64();
+    if (!std::isfinite(count) || count<0) throw std::runtime_error("Invalid combat counter");
+    return count;
+}
+
+std::map<std::wstring,double> combat_counters_by_id(Reader reader) {
+    std::map<std::wstring,double> result;
+    for (int remaining=modifier_entry_count(reader); remaining>0; --remaining) {
+        const auto count=combat_counter(reader);
+        result.emplace(saved_id(reader),count);
+    }
+    if (reader.size()) throw std::runtime_error("Unexpected combat counter data");
+    return result;
+}
+
+std::optional<std::map<std::wstring,double>> read_slayer_tasks_completed(Reader statistics) {
+    while (statistics.size()) {
+        for (int remaining=modifier_entry_count(statistics); remaining>0; --remaining) {
+            const auto id=statistics.text();
+            const auto number=statistics.region();
+            if (id==L"MelvorBase:SlayerMasterTasksCompleted") return combat_counters_by_id(number);
+        }
+    }
+    return std::nullopt;
+}
+
+void read_combat_counter(const std::wstring& stat,Reader value,CombatCounters& counters) {
+    if (stat==L"MelvorBase:CombatEnemyKilled") counters.enemy_kills=combat_counters_by_id(value);
+    if (stat==L"MelvorBase:CombatDungeonCompleted") counters.dungeon_completions=combat_counters_by_id(value);
+    if (stat==L"MelvorBase:CombatFoodItemEaten") counters.food_eaten=combat_counters_by_id(value);
+    if (value.size()!=8) return;
+    if (stat==L"MelvorBase:CombatTimeSpentFighting") counters.fighting_ms=combat_counter(value);
+    if (stat==L"MelvorBase:CombatTimeSpentSpawning") counters.spawning_ms=combat_counter(value);
+    if (stat==L"MelvorBase:CombatTotalRunesUsed") counters.runes_used=combat_counter(value);
+    if (stat==L"MelvorBase:CombatTotalAmmoUsed") counters.ammo_used=combat_counter(value);
+    if (stat==L"MelvorBase:CombatTotalAttacksMade") counters.attacks=combat_counter(value);
+    if (stat==L"MelvorBase:CombatTotalAttacksHit") counters.hits=combat_counter(value);
+    if (stat==L"MelvorBase:CombatTotalTimesAttacked") counters.incoming_attacks=combat_counter(value);
+    if (stat==L"MelvorBase:CombatTotalTimesHit") counters.incoming_hits=combat_counter(value);
+    if (stat==L"MelvorBase:CombatTotalDamageDealt") counters.damage_dealt=combat_counter(value);
+    if (stat==L"MelvorBase:CombatTotalDamageTaken") counters.damage_taken=combat_counter(value);
+}
+
+std::vector<std::wstring> unlocked_pets(Reader reader) {
+    std::vector<std::wstring> pets;
+    for (int count=modifier_entry_count(reader); count>0; --count) {
+        auto id=reader.text();
+        auto pet=reader.region();
+        if (read_flag(pet)) pets.push_back(std::move(id));
+    }
+    return pets;
+}
+
+// A skill's Mastery Guild: a flag and ID for the category shown in the guild window, a task
+// count, then each task's ID with a progress record. A finished task's record ends with the
+// bytes 1, 0, 1 and an unfinished one with 0, 1, 1 (checked against the saved progress of
+// every goal in a real save); records too short to hold the pattern have not been started.
+std::vector<std::wstring> completed_guild_tasks(Reader guild) {
+    if (read_flag(guild)) guild.text();
+    std::vector<std::wstring> done;
+    for (int count=modifier_entry_count(guild); count>0; --count) {
+        auto id=guild.text();
+        auto task=guild.region();
+        if (task.size()<3) continue;
+        task.take(task.size()-3);
+        const auto tail=task.take(3);
+        if (tail[0]==1 && tail[1]==0 && tail[2]==1) done.push_back(std::move(id));
+    }
+    return done;
+}
+
+std::map<std::wstring,int> purchased_upgrades(Reader reader) {
+    reader.take(11); // three view flags and two integers
+    std::map<std::wstring,int> purchases;
+    for (int count=modifier_entry_count(reader); count>0; --count) {
+        const int quantity=reader.int32();
+        auto id=reader.text();
+        if (quantity>0) purchases.emplace(std::move(id),quantity);
+    }
+    return purchases;
+}
+
+std::vector<std::wstring> unlocked_astrology_nodes(Reader reader) {
+    reader.take(16); // started flag, timer and view flags
+    std::vector<std::wstring> nodes;
+    for (int count=modifier_entry_count(reader); count>0; --count) {
+        reader.text(); // constellation
+        auto region=reader.region();
+        for (size_t knowledge_bytes : {8u,4u}) {
+            try {
+                auto candidate=region;
+                candidate.take(knowledge_bytes);
+                std::vector<std::wstring> ids;
+                for (int lists=0; lists<2; ++lists) {
+                    for (int n=modifier_entry_count(candidate); n>0; --n) {
+                        auto id=candidate.text();
+                        if (!id.starts_with(L"MelvorBase:")) throw std::runtime_error("Invalid astrology node");
+                        ids.push_back(std::move(id));
+                    }
+                }
+                if (candidate.size()) continue;
+                nodes.insert(nodes.end(),ids.begin(),ids.end());
+                break;
+            } catch (const std::runtime_error&) {}
+        }
+    }
+    return nodes;
+}
+
 // Bank inventory: header, then tabs of (quantity, flags, item ID). Summed across tabs.
-void read_inventory(Reader inventory, int version, std::map<std::wstring, long long>& items) {
+void read_inventory(Reader inventory, int version, ProgressSnapshot& save) {
     inventory.int32(); // unknown, 0 so far
     int tabs=inventory.int32();
     if(tabs<0 || tabs>1000) throw std::runtime_error("Invalid bank tab count");
@@ -150,9 +388,12 @@ void read_inventory(Reader inventory, int version, std::map<std::wstring, long l
         if(count<0 || count>100000) throw std::runtime_error("Invalid bank item count");
         for(int i=0;i<count;++i) {
             int quantity=inventory.int32();
-            inventory.take(2); // placeholder, locked
+            auto flags=inventory.take(2); // placeholder, locked
             auto id=inventory.text();
-            if(quantity>0) items[readable_name(id)]+=quantity;
+            if(quantity>0) {
+                save.items[readable_name(id)]+=quantity;
+                if (!flags[1]) save.bank_ids[id]+=quantity; // stocked slots can also keep a placeholder
+            }
         }
         inventory.text(); // tab name/icon
         int extras=inventory.int32();
@@ -224,7 +465,7 @@ ProgressSnapshot parse_progress(std::span<const unsigned char> bytes) {
     result.total_level=reader.int32();
     result.gp=reader.int64();
     result.slayer_coins=reader.int64();
-    reader.take(1); // demo flag
+    result.ranking_supported = !reader.take(1)[0] && known_version(version);
     // named sections; skills hold Experience (double XP)
     int sections=reader.int32();
     if(sections<0 || sections>100000) throw std::runtime_error("Invalid save section count");
@@ -238,13 +479,54 @@ ProgressSnapshot parse_progress(std::span<const unsigned char> bytes) {
             for(int j=0;j<entries;++j) {
                 auto key=section.text();
                 auto value=section.region();
+                if (result.ranking_supported) {
+                    try {
+                        if (key==L"Toolbelt") result.toolbelts[name]=equipped_items(value,false,&result.toolbelt_stock[name]);
+                        if (key==L"BaitComponent" && name==L"MelvorBase:Fishing") {
+                            auto bait=selected_id(value);
+                            if (!value.size()) result.selected_fishing_bait=std::move(bait);
+                        }
+                        if (name==L"MelvorBase:Combat") {
+                            if (key==L"Equipment") result.worn_gear=equipped_items(value,true,nullptr,
+                                version==33 ? &result.combat_loadout.equipment : nullptr);
+                            else if (version==33) read_combat_setup(key,value,result.combat_loadout);
+                        }
+                        if (version==33 && name==L"MelvorBase:Bank" && key==L"Wallet")
+                            result.combat_loadout.prayer_points=read_prayer_points(value);
+                        if (key==L"MasteryGuild") {
+                            result.guild_tasks_done[name]=completed_guild_tasks(value);
+                            result.guild_read=true;
+                        }
+                        if (key==L"Pets") {
+                            const auto pets=unlocked_pets(value);
+                            result.unlocked_pets.insert(result.unlocked_pets.end(),pets.begin(),pets.end());
+                        }
+                        if (key==L"Shop" && name==L"MelvorBase:Shop") {
+                            result.shop_purchases=purchased_upgrades(value);
+                            result.shop_purchases_read=true;
+                        }
+                        if (key==L"Action" && name==L"MelvorBase:Astrology") result.astrology_nodes=unlocked_astrology_nodes(value);
+                    } catch (const std::runtime_error&) {} // Optional bonus data may change independently.
+                }
                 if(key==L"Player" && name==L"MelvorBase:Combat") {
                     auto health=value.region();
                     if(health.size()==4) result.health=health.int32();
+                    if (result.ranking_supported && version==33) {
+                        try { read_player_loadout(value,result.combat_loadout); }
+                        catch (const std::runtime_error&) {} // HP remains available if the turn layout changes.
+                    }
+                    continue;
+                }
+                if (key==L"Statistics" && name==L"MelvorBase:Slayer" && result.ranking_supported && version==33) {
+                    try { result.slayer_tasks_completed=read_slayer_tasks_completed(value); }
+                    catch (const std::runtime_error&) {}
                     continue;
                 }
                 if(key==L"Statistics" && (name==L"MelvorBase:Combat" || name==L"MelvorBase:Thieving")) {
                     // same layout, counters are doubles
+                    const bool read_counters=result.ranking_supported && version==33 && name==L"MelvorBase:Combat";
+                    std::optional<CombatCounters> counters;
+                    if (read_counters) counters.emplace();
                     try {
                         while (value.size()) {
                             int stats=value.int32();
@@ -254,6 +536,10 @@ ProgressSnapshot parse_progress(std::span<const unsigned char> bytes) {
                                 auto number=value.region();
                                 if(stat==L"MelvorBase:CombatPlayerDeaths" && number.size()==8)
                                     result.deaths=static_cast<long long>(number.float64());
+                                if (counters) {
+                                    try { read_combat_counter(stat,number,*counters); }
+                                    catch (const std::runtime_error&) { counters.reset(); }
+                                }
                                 if(stat==L"MelvorBase:ThievingDamageTaken" && name==L"MelvorBase:Thieving") {
                                     int count=number.int32();
                                     if(count<0 || count>100000) continue;
@@ -268,12 +554,13 @@ ProgressSnapshot parse_progress(std::span<const unsigned char> bytes) {
                                 }
                             }
                         }
+                        if (counters) result.combat_counters=std::move(counters);
                     } catch(const std::runtime_error&) {} // optional
                     continue;
                 }
                 if(key==L"Inventory" && display_name(name)==L"Bank") {
-                    try { read_inventory(value,version,result.items); result.bank_read=true; }
-                    catch(const std::runtime_error&) { result.items.clear(); }
+                    try { read_inventory(value,version,result); result.bank_read=true; }
+                    catch(const std::runtime_error&) { result.items.clear(); result.bank_ids.clear(); result.bank_read=false; }
                     continue;
                 }
                 // v31 stores XP only; some builds add the level

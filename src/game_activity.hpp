@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <map>
 #include <optional>
+#include <set>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -44,6 +45,34 @@ struct DeathEvidence {
     std::optional<int> health;
     std::optional<double> thieving_damage;
 };
+struct CombatEquipment {
+    std::wstring item;
+    int quantity{};
+    bool operator==(const CombatEquipment&) const = default;
+};
+struct SavedPrayer {
+    std::wstring id;
+    int state{};
+    bool operator==(const SavedPrayer&) const = default;
+};
+struct CombatLoadout {
+    // Absent means the section could not be read. An empty value means a
+    // verified empty selection or slot list.
+    std::optional<std::map<std::wstring,CombatEquipment>> equipment;
+    std::optional<std::map<std::wstring,std::wstring>> weapon_stances;
+    std::optional<std::map<std::wstring,SavedPrayer>> prayers;
+    std::optional<std::wstring> id, selected_food, selected_spell, active_imbuement;
+    std::optional<long long> prayer_points;
+    std::optional<bool> armour_broken;
+};
+struct CombatCounters {
+    // Cumulative durations recorded by the game, in milliseconds.
+    std::optional<double> fighting_ms, spawning_ms;
+    std::optional<double> runes_used, ammo_used;
+    std::optional<double> attacks, hits, incoming_attacks, incoming_hits;
+    std::optional<double> damage_dealt, damage_taken;
+    std::optional<std::map<std::wstring,double>> enemy_kills, dungeon_completions, food_eaten;
+};
 struct ProgressSnapshot {
     ActivitySnapshot activity;
     int total_level{};
@@ -51,6 +80,22 @@ struct ProgressSnapshot {
     long long slayer_coins{};
     std::map<std::wstring, SkillProgress> skills;
     std::map<std::wstring, long long> items;
+    std::map<std::wstring, long long> bank_ids; // spendable quantities, keyed by game ID
+    std::map<std::wstring,std::vector<std::wstring>> toolbelts;
+    std::map<std::wstring,std::map<std::wstring,long long>> toolbelt_stock;
+    std::wstring selected_fishing_bait;
+    std::vector<std::wstring> worn_gear, unlocked_pets, astrology_nodes;
+    CombatLoadout combat_loadout;
+    std::optional<CombatCounters> combat_counters;
+    std::optional<std::map<std::wstring,double>> slayer_tasks_completed;
+    std::map<std::wstring,int> shop_purchases;
+    bool shop_purchases_read{};
+    // Mastery Guild tasks the character has finished, by skill ID.
+    std::map<std::wstring,std::vector<std::wstring>> guild_tasks_done;
+    bool guild_read{};
+    // Filled in by the ranking from the game's rank table: every guild rank ID reached.
+    std::set<std::wstring> guild_ranks;
+    bool ranking_supported{};
     bool bank_read{};
     std::optional<long long> deaths;
     std::optional<int> health; // shared HP, also outside combat

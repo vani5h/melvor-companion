@@ -26,6 +26,10 @@ public:
     void save_total(DailyTotal value) const;
     bool hide_on_launch() const;
     void save_hide_on_launch(bool enabled) const;
+    bool limit_memory_when_hidden() const;
+    void save_limit_memory_when_hidden(bool enabled) const;
+    size_t memory_limit_mb() const;
+    void save_memory_limit_mb(size_t megabytes) const;
     DWORD taskbar_options() const;
     void save_taskbar_options(DWORD options) const;
     std::wstring notes() const;

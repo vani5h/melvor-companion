@@ -18,8 +18,14 @@ public:
     bool recover_previous_hide(const WindowInfo& target);
     bool restore() noexcept;
     void refresh_audio() noexcept;
+    // Caps the hidden game's resident RAM; returns a Windows error code on failure.
+    std::optional<DWORD> limit_memory(size_t megabytes) noexcept;
+    void release_memory_limit() noexcept;
+    void refresh_memory_limit() noexcept; // lifts the cap if the window was shown by other means
 
 private:
+    struct WorkingSet { SIZE_T min, max; };
+    std::optional<WorkingSet> original_; // limits to restore; set only while we hold a cap
     HWND window_{};
     DWORD pid_{};
     HiddenAudio audio_;

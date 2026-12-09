@@ -24,6 +24,7 @@
 #include <system_error>
 #include <format>
 #include <optional>
+#include <variant>
 #include <commctrl.h>
 #include <uxtheme.h>
 
@@ -51,6 +52,7 @@ UINT already_running_message() {
 }
 constexpr UINT_PTR tooltip_timer = 1;
 constexpr UINT_PTR update_timer = 2;
+constexpr UINT_PTR ranking_timer = 4;
 constexpr UINT_PTR death_timer = 3;
 constexpr UINT update_interval_ms = 24 * 60 * 60 * 1000;
 constexpr const wchar_t* steam_launch = L"steam://rungameid/3218350";
@@ -58,7 +60,8 @@ constexpr const wchar_t* steam_launch = L"steam://rungameid/3218350";
 enum Command : UINT { hide_game = 1, restore_game, quit, toggle_keys = 10, configure_key,
                       toggle_startup, toggle_launch, toggle_taskbar, widget_session, widget_today, widget_status,
                       goals, toggle_dark, widget_activity, style_teal=30, style_blue, style_lavender, style_states,
-                      launch_game = 40, toggle_away, toggle_idle, toggle_updates, open_update, toggle_detailed, about_app, toggle_death };
+                      launch_game = 40, toggle_away, toggle_idle, toggle_updates, open_update, toggle_detailed, about_app, toggle_death,
+                      gp_ranking, toggle_limit_memory, ram_limit_150, ram_limit_250 };
 
 
 // copy of base with a solid frame; caller destroys it
@@ -209,6 +212,7 @@ struct Tray {
     UINT explorer_started = RegisterWindowMessageW(L"TaskbarCreated");
     bool timing_session{};
     bool hide_launch = prefs.hide_on_launch();
+    bool limit_memory = prefs.limit_memory_when_hidden();
     std::map<HWND, bool> observed; // window -> first launch handled
     DWORD taskbar = prefs.taskbar_options();
     companion::GameActivity activity;
@@ -515,6 +519,16 @@ struct Tray {
         update_tip();
     }
 
+    void limit_hidden_memory() noexcept {
+        const auto megabytes=prefs.memory_limit_mb();
+        const auto status=hidden.limit_memory(megabytes);
+        if (!status) return;
+        try {
+            if (*status==ERROR_SUCCESS) companion::log_event("Limited the hidden game to " + std::to_string(megabytes) + " MB of RAM.");
+            else companion::log_event("Could not limit hidden game memory (Windows error " + std::to_string(*status) + ").");
+        } catch (...) {}
+    }
+
     bool hide_verified_window(const companion::WindowInfo& target) {
         if ((notify_flags & companion::Preferences::notify_death) && !hidden.owns_window()) {
             // a hidden GPU window can return a blank frame, so look first
@@ -522,7 +536,9 @@ struct Tray {
             check_death(false);
             if (panel_result.valid()) panel_result.wait_for(std::chrono::milliseconds(250));
         }
-        return hidden.hide(target);
+        if (!hidden.hide(target)) return false;
+        if (limit_memory) limit_hidden_memory();
+        return true;
     }
 
     void discover() {
@@ -584,6 +600,7 @@ struct Tray {
     void update_tip() {
         if ((taskbar & 16) && !observed.empty()) activity.refresh();
         hidden.refresh_audio();
+        hidden.refresh_memory_limit();
         const auto elapsed = hidden.hidden_duration();
         account(elapsed);
         check_death(elapsed.has_value()); // before check_idle
@@ -634,6 +651,30 @@ struct Tray {
             throw std::runtime_error("Shell_NotifyIconW could not register the Melvor Companion tray icon.");
     }
 
+    std::future<companion::MoneyRanking> ranking_result;
+    void start_ranking() {
+        if (ranking_result.valid()) return;
+        std::packaged_task<companion::MoneyRanking()> task([game=image]() {
+            const auto apartment=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
+            if (FAILED(apartment)) throw std::runtime_error("Could not initialize GP rankings");
+            struct Apartment { ~Apartment() { CoUninitialize(); } } cleanup;
+            auto save=companion::newest_save();
+            if (!save) throw std::runtime_error("No local character save found");
+            const auto progress=companion::read_progress_save(save->path);
+            return companion::rank_money_methods(game,progress);
+        });
+        auto future=task.get_future();
+        if (!SetTimer(icon.hWnd,ranking_timer,100,nullptr)) throw std::runtime_error("Could not schedule GP rankings");
+        try { std::thread(std::move(task)).detach(); }
+        catch (...) { KillTimer(icon.hWnd,ranking_timer); throw; }
+        ranking_result=std::move(future);
+    }
+    void finish_ranking() {
+        if (!ranking_result.valid() || ranking_result.wait_for(std::chrono::seconds(0))!=std::future_status::ready) return;
+        KillTimer(icon.hWnd,ranking_timer);
+        companion::show_money_ranking(ranking_result.get(),normal_icon);
+    }
+
     void execute(UINT command) {
         if(command>=style_teal && command<=style_states) {
             DWORD choice=command-style_teal;
@@ -653,6 +694,7 @@ struct Tray {
             widget.theme_changed();
             update_tip();
         }
+        if (command == gp_ranking) start_ranking();
         if (command == goals)
             companion::edit_goals(icon.hWnd, prefs.notes(), [this](const auto& text) { prefs.save_notes(text); },
                                   prefs.goals_bounds(), [this](const RECT& bounds) { prefs.save_goals_bounds(bounds); });
@@ -697,6 +739,20 @@ struct Tray {
         if (command == toggle_launch) {
             prefs.save_hide_on_launch(!hide_launch);
             hide_launch = !hide_launch;
+        }
+        if (command == toggle_limit_memory) {
+            prefs.save_limit_memory_when_hidden(!limit_memory);
+            limit_memory = !limit_memory;
+            if (limit_memory) limit_hidden_memory();
+            else hidden.release_memory_limit();
+        }
+        if (command == ram_limit_150 || command == ram_limit_250) {
+            prefs.save_memory_limit_mb(command == ram_limit_250 ? 250 : 150);
+            if (!limit_memory) {
+                prefs.save_limit_memory_when_hidden(true);
+                limit_memory = true;
+            }
+            limit_hidden_memory(); // re-apply to a game that is hidden now
         }
         if (command == toggle_keys)
             select_shortcut(hotkey_id ? shortcut | companion::disabled_bit : shortcut & ~companion::disabled_bit, true);
@@ -751,6 +807,7 @@ struct Tray {
             append(popup.get(), result.matches.size() == 1 && !hidden.owns_window() ? MF_STRING : MF_GRAYED, 1, L"Hide game");
             append(popup.get(), hidden.owns_window() ? MF_STRING : MF_GRAYED, 2, L"Show game");
             append(popup.get(), MF_STRING, goals, L"Goals...");
+            append(popup.get(), MF_STRING, gp_ranking, L"GP ranking...");
             Menu styles(CreatePopupMenu(),DestroyMenu);
             const wchar_t* names[]{L"Soft Teal",L"Ice Blue",L"Lavender",L"State Colors"};
             for(UINT i=0;i<4;++i) append(styles.get(),i==icon_style ? MF_CHECKED : MF_STRING,style_teal+i,names[i]);
@@ -769,6 +826,15 @@ struct Tray {
             append(popup.get(), companion::Preferences::starts_with_windows() ? MF_CHECKED : MF_STRING,
                    toggle_startup, L"Start with Windows");
             append(popup.get(), hide_launch ? MF_CHECKED : MF_STRING, toggle_launch, L"Hide Melvor when it starts");
+            Menu ram(CreatePopupMenu(), DestroyMenu);
+            const bool relaxed = prefs.memory_limit_mb() >= 250;
+            append(ram.get(), limit_memory ? MF_STRING : MF_CHECKED | MF_GRAYED, toggle_limit_memory, L"Off");
+            append(ram.get(), limit_memory && !relaxed ? MF_CHECKED : MF_STRING, ram_limit_150, L"150 MB");
+            append(ram.get(), limit_memory && relaxed ? MF_CHECKED : MF_STRING, ram_limit_250,
+                   L"250 MB (low-end PCs)");
+            companion::style_menu(ram.get());
+            append(popup.get(), MF_POPUP, reinterpret_cast<UINT_PTR>(ram.get()), L"Limit RAM when hidden");
+            ram.release();
             Menu notices(CreatePopupMenu(), DestroyMenu);
             append(notices.get(), notify_flags & companion::Preferences::notify_away ? MF_CHECKED : MF_STRING,
                    toggle_away, L"Summary when the game is shown");
@@ -868,6 +934,7 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) noex
         }
         if (tray && message == WM_TIMER && wp == tooltip_timer) { tray->update_tip(); return 0; }
         if (tray && message == WM_TIMER && wp == update_timer) { tray->start_update_check(); return 0; }
+        if (tray && message == WM_TIMER && wp == ranking_timer) { tray->finish_ranking(); return 0; }
         if (tray && message == WM_TIMER && wp == death_timer) {
             // tooltip timer covers the hidden case
             if (!tray->hidden.owns_window()) tray->update_tip();

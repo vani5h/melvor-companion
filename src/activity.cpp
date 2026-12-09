@@ -95,6 +95,20 @@ void Preferences::save_hide_on_launch(bool enabled) const {
     auto status = RegSetValueExW(key_, L"HideOnLaunch", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&value), sizeof(value));
     if (status) throw std::system_error(status, std::system_category(), "Save game launch preference");
 }
+bool Preferences::limit_memory_when_hidden() const {
+    return read_dword(L"LimitMemoryWhenHidden", 0) != 0;
+}
+void Preferences::save_limit_memory_when_hidden(bool enabled) const {
+    write_dword(L"LimitMemoryWhenHidden", enabled, "Save memory limit preference");
+}
+size_t Preferences::memory_limit_mb() const {
+    // The menu switches between 150 and 250 MB; other values can be set in the registry, and the
+    // range keeps a typo harmless.
+    return std::clamp<DWORD>(read_dword(L"MemoryLimitMB", 150), 16, 16384);
+}
+void Preferences::save_memory_limit_mb(size_t megabytes) const {
+    write_dword(L"MemoryLimitMB", static_cast<DWORD>(megabytes), "Save memory limit");
+}
 bool Preferences::starts_with_windows() {
     DWORD bytes{};
     return RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run",
