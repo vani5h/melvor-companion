@@ -43,7 +43,7 @@ CPU stayed the same (about 1.3 to 1.4%). Longer runs on Windows 11 with the game
 | | RAM the hidden game holds |
 | --- | --- |
 | Before (no limit) | **730 MB to 1,110 MB** |
-| After, **150 MB** limit (default) | about **145 MB** |
+| After, **150 MB** limit | about **145 MB** |
 | After, **250 MB** limit | about **245 MB**  |
 
 The game kept running at its normal rate and kept saving every ten seconds. Showing it again may stutter for a moment while Windows loads pages back in, and the limit is lifted automatically when you show the game or exit. Results on other PCs may differ, so the **250 MB** choice is there for lower-end machines. Hover **Limit RAM when hidden** in the menu to pick **Off**, **150 MB** or **250 MB**. The option is off until you turn it on.
