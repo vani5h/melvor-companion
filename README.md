@@ -1,8 +1,15 @@
+<div align="center">
+
 # Melvor Companion
 
-**A free, lightweight companion for Melvor Idle 2 on Windows.** Tuck the game into your system tray away from your screen, cut its RAM use by 90%+ while it's hidden, get a personalized GP grinding ranking built from *your own save* to maximize GP earnings, and keep an eye on your progress without staying in the game.
+[![Latest release](https://img.shields.io/github/v/release/vani5h/melvor-companion?label=latest%20release)](https://github.com/vani5h/melvor-companion/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/vani5h/melvor-companion/total)](https://github.com/vani5h/melvor-companion/releases)
+[![MIT License](https://img.shields.io/github/license/vani5h/melvor-companion)](LICENSE)
+[![Stars](https://img.shields.io/github/stars/vani5h/melvor-companion?style=flat)](https://github.com/vani5h/melvor-companion/stargazers)
+[![Last commit](https://img.shields.io/github/last-commit/vani5h/melvor-companion)](https://github.com/vani5h/melvor-companion/commits/main)
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-blue)](#requirements)
 
-![The switch icon in its four states](docs/images/states.png)
+**A free, lightweight companion for Melvor Idle 2 on Windows.** Tuck the game into your system tray away from your screen, cut its RAM use by 90%+ while it's hidden, get a personalized GP grinding ranking built from *your own save* to maximize GP earnings, and keep an eye on your progress without staying in the game.
 
 > Download the Windows x64 ZIP from the [latest release](https://github.com/vani5h/melvor-companion/releases/latest), extract it, and run `MelvorCompanion.exe`. The portable executable includes the C++ runtime.
 
