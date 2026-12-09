@@ -74,13 +74,6 @@ Hover the methods for additional information.
 - **Goals.** A simple checklist for your plans: add, check off, rename, reorder.
 - **Launch through Steam** from the tray menu, optionally hiding the game as soon as it starts.
 
-<table>
-  <tr>
-    <td align="center" valign="bottom"><img src="docs/images/tray.png" alt="Melvor Companion in the notification area"><br><sub><b>[1]</b> In the tray</sub></td>
-    <td align="center" valign="bottom"><img src="docs/images/taskbar.png" alt="Taskbar widget showing time hidden and the current activity"><br><sub><b>[2]</b> On the taskbar</sub></td>
-  </tr>
-</table>
-
 ![Detailed Summary window](docs/images/summary.png)    ![Goals window](docs/images/goals.png)
 
 ## Combat tools (work in progress)
