@@ -9,6 +9,8 @@
 [![Last commit](https://img.shields.io/github/last-commit/vani5h/melvor-companion)](https://github.com/vani5h/melvor-companion/commits/main)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-blue)](#requirements)
 
+</div>
+
 **A free, lightweight companion for Melvor Idle 2 on Windows.** Tuck the game into your system tray away from your screen, cut its RAM use by 90%+ while it's hidden, get a personalized GP grinding ranking built from *your own save* to maximize GP earnings, and keep an eye on your progress without staying in the game.
 
 > Download the Windows x64 ZIP from the [latest release](https://github.com/vani5h/melvor-companion/releases/latest), extract it, and run `MelvorCompanion.exe`. The portable executable includes the C++ runtime.
