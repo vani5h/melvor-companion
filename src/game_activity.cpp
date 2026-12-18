@@ -114,7 +114,7 @@ std::vector<unsigned char> decompress(const std::vector<unsigned char>& compress
 
 // Steam Early Access. 32 added a byte to each bank tab.
 constexpr int oldest_save_version = 31;
-constexpr int newest_save_version = 33;
+constexpr int newest_save_version = 34;
 bool known_version(int version) { return version>=oldest_save_version && version<=newest_save_version; }
 
 // strict=false reads unknown versions; caller verifies (parse_progress)
